@@ -38,10 +38,10 @@ Then enable anonymous sign-ins, which are off by default:
 **Authentication -> Sign In / Providers -> Anonymous sign-ins -> enable.**
 Without this the site still works but no progress is saved.
 
-For account sync, configure Clerk as a Supabase third-party provider. In Clerk,
-activate the Supabase integration and copy the Clerk domain it shows. In Supabase,
-open **Authentication -> Sign In / Providers -> Add provider -> Clerk** and paste that
-domain. Run the current [`supabase/schema.sql`](supabase/schema.sql) afterward to
+Account progress uses `/api/progress`, where the server verifies the Clerk session
+and restricts every read and write to that account. Set `SUPABASE_SERVICE_ROLE_KEY`
+on the server; never expose it through a `NEXT_PUBLIC_` variable. Clerk's Supabase
+third-party JWT integration is not required. Run [`supabase/schema.sql`](supabase/schema.sql) to
 migrate `user_progress.user_id` from UUID to text and install the Clerk-compatible RLS
 policies.
 
@@ -84,7 +84,7 @@ npm run dev
 
 Import the repo on Vercel and set the same environment variables in
 **Project Settings -> Environment Variables**. `SUPABASE_SERVICE_ROLE_KEY` is only
-needed if you intend to seed from CI; the running site never uses it.
+required for account progress sync as well as seeding. It stays on the server.
 
 ## Layout
 

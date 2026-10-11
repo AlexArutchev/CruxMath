@@ -81,11 +81,14 @@ export default function SolveClient({
   const [busy, setBusy] = useState(false);
   const [clock, setClock] = useState(() => Date.now());
   const [nextState, setNextState] = useState<"idle" | "loading" | "none">("idle");
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const router = useRouter();
   const userId = useRef<string | null>(null);
   const progress = useRef<ProgressIdentity | null>(null);
-  const { isLoaded: progressIdentityLoaded, resolve: resolveProgressIdentity } =
+  const pendingSave = useRef(new Map<string, Partial<Saved> & { solved_at?: string | null }>());
+  const saveQueue = useRef<Promise<void>>(Promise.resolve());
+  const { isLoaded: progressIdentityLoaded, resolve: resolveProgressIdentity, notice } =
     useProgressIdentity();
   const choiceMode = answerKind === "choice";
   const url = aopsUrl(problem.contest, problem.num);
@@ -113,12 +116,17 @@ export default function SolveClient({
       setVerdict(null);
       setNextState("idle");
       setReady(false);
+      setSaveError(null);
+      await saveQueue.current;
+      if (cancelled) return;
+      progress.current = null;
+      userId.current = null;
       const identity = await resolveProgressIdentity();
       if (cancelled) return;
       userId.current = identity?.userId ?? null;
       progress.current = identity;
       if (identity) {
-        const { data } = await identity.client
+        const { data, error } = await identity.client
           .from("user_progress")
           .select(
             "solved, hints_revealed, attempts, wrong_attempts, aops_viewed, medal, medal_at"
@@ -126,6 +134,7 @@ export default function SolveClient({
           .eq("user_id", identity.userId)
           .eq("problem_id", problem.id)
           .maybeSingle();
+        if (error) throw error;
         if (!cancelled && data) {
           const p = data as Saved;
           const retryReady =
@@ -150,7 +159,9 @@ export default function SolveClient({
                   solved_at: null,
                 },
                 { onConflict: "user_id,problem_id" }
-              );
+              ).then(({ error }) => {
+                if (error && !cancelled) setSaveError("Could not save the fresh attempt. Reload to retry.");
+              });
           } else {
             const n = Math.min(p.hints_revealed, M);
             setRevealed(n);
@@ -184,23 +195,44 @@ export default function SolveClient({
         }
       }
       if (!cancelled) setReady(true);
-    })();
+    })().catch(() => {
+      if (!cancelled) {
+        setSaveError("Could not load saved progress. Reload to retry before continuing.");
+        setReady(false);
+      }
+    });
     return () => {
       cancelled = true;
     };
   }, [problem.id, M, progressIdentityLoaded, resolveProgressIdentity]);
 
   const save = useCallback(
-    async (patch: Partial<Saved> & { solved_at?: string | null }) => {
+    (patch: Partial<Saved> & { solved_at?: string | null }) => {
       const identity = progress.current;
       const id = userId.current;
-      if (!id || !identity) return;
-      await identity.client
-        .from("user_progress")
-        .upsert(
-          { user_id: id, problem_id: problem.id, ...patch },
-          { onConflict: "user_id,problem_id" }
-        );
+      saveQueue.current = saveQueue.current.then(async () => {
+        if (!id || !identity) {
+          setSaveError("Progress could not be saved. Reload to reconnect.");
+          return;
+        }
+        const key = `${id}:${problem.id}`;
+        const combined = { ...pendingSave.current.get(key), ...patch };
+        try {
+          const { error } = await identity.client
+            .from("user_progress")
+            .upsert(
+              { user_id: id, problem_id: problem.id, ...combined },
+              { onConflict: "user_id,problem_id" }
+            );
+          if (error) throw error;
+          pendingSave.current.delete(key);
+          setSaveError(null);
+        } catch {
+          setSaveError("Progress could not be saved. Keep this page open and retry saving.");
+          pendingSave.current.set(key, combined);
+        }
+      });
+      return saveQueue.current;
     },
     [problem.id]
   );
@@ -481,6 +513,8 @@ export default function SolveClient({
   return (
     <div className="stage" data-solved={solved ? "1" : "0"}>
       <div className="col">
+        {notice && <p role="status">{notice}</p>}
+        {saveError && <p role="alert">{saveError} {ready && <button type="button" onClick={() => void save({})}>Retry saving</button>}</p>}
         <div className="meta">
           <span className="mono m m-loc">
             {problem.contest.toUpperCase()} &middot; PROBLEM {problem.num}

@@ -24,19 +24,34 @@ export function supabaseBrowser(): SupabaseClient {
 }
 
 /**
- * A short-lived browser client that authenticates each request with the active
- * Clerk session. It deliberately does not persist a second Supabase session:
+ * A short-lived browser client that routes account progress through our
+ * Clerk-authenticated server. It does not persist a second Supabase session:
  * Clerk owns account authentication, while the regular browser client above
  * continues to own the optional anonymous device session.
  */
-export function supabaseForClerk(
-  getToken: () => Promise<string | null>
-): SupabaseClient {
+export function supabaseForClerk(): SupabaseClient {
   return createClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
-      accessToken: getToken,
+      // Clerk is verified by our server. Account progress does not depend on
+      // separately configuring Clerk JWT trust in the Supabase dashboard.
+      accessToken: async () => null,
+      global: {
+        fetch: async (input, init) => {
+          const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+          if (url.pathname === "/rest/v1/user_progress") {
+            const headers = new Headers(init?.headers);
+            headers.delete("authorization");
+            headers.delete("apikey");
+            // Always ask for an array; PostgREST's maybeSingle conversion is
+            // performed by the browser SDK after it receives the response.
+            headers.set("accept", "application/json");
+            return fetch(`/api/progress${url.search}`, { ...init, headers, credentials: "same-origin", cache: "no-store" });
+          }
+          return fetch(input, init);
+        },
+      },
       auth: {
         persistSession: false,
         autoRefreshToken: false,
@@ -67,8 +82,13 @@ export async function ensureDeviceUser(): Promise<string | null> {
   // is what lets a device recover instead of failing every write with a dead JWT.
   const { data: existing } = await sb.auth.getSession();
   if (existing.session?.user?.id) {
-    const { data: verified } = await sb.auth.getUser();
+    const { data: verified, error } = await sb.auth.getUser();
     if (verified.user?.id) return verified.user.id;
+    // A temporary network/server failure must never discard the identity
+    // that owns the student's existing work.
+    if (!error || (error.status !== 401 && error.status !== 403)) {
+      return existing.session.user.id;
+    }
     // Stale token: drop it and mint a fresh anonymous identity below.
     await sb.auth.signOut().catch(() => {});
   }

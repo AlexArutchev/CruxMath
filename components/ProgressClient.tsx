@@ -32,10 +32,11 @@ export default function ProgressClient({
   archiveByGroup: Record<string, number>;
   allTopics: string[];
 }) {
-  const { isLoaded: progressIdentityLoaded, resolve: resolveProgressIdentity } =
+  const { isLoaded: progressIdentityLoaded, resolve: resolveProgressIdentity, notice } =
     useProgressIdentity();
   const [records, setRecords] = useState<SolveRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [topic, setTopic] = useState<string | null>(null);
   const [dlo, setDlo] = useState(DIFF_MIN);
   const [dhi, setDhi] = useState(DIFF_MAX);
@@ -50,16 +51,19 @@ export default function ProgressClient({
   useEffect(() => {
     let cancelled = false;
     (async () => {
+      setLoading(true);
+      setLoadError(false);
       const identity = await resolveProgressIdentity();
       if (!identity || cancelled) {
         if (!cancelled) setLoading(false);
         return;
       }
-      const { data: prog } = await identity.client
+      const { data: prog, error: progressError } = await identity.client
         .from("user_progress")
         .select("problem_id, medal, medal_at")
         .eq("user_id", identity.userId)
         .not("medal", "is", null);
+      if (progressError) throw progressError;
       if (cancelled) return;
 
       const rows = (prog ?? []) as { problem_id: string; medal: Medal; medal_at: string }[];
@@ -69,13 +73,14 @@ export default function ProgressClient({
         return;
       }
 
-      const { data: probs } = await identity.client
+      const { data: probs, error: problemsError } = await identity.client
         .from("problems")
         .select("id, contest, num, statement, difficulty, topics")
         .in(
           "id",
           rows.map((r) => r.problem_id)
         );
+      if (problemsError) throw problemsError;
       if (cancelled) return;
 
       const byId = new Map(
@@ -109,7 +114,9 @@ export default function ProgressClient({
       built.sort((a, b) => (b.medalAt ?? "").localeCompare(a.medalAt ?? ""));
       setRecords(built);
       setLoading(false);
-    })();
+    })().catch(() => {
+      if (!cancelled) { setLoadError(true); setLoading(false); }
+    });
     return () => {
       cancelled = true;
     };
@@ -149,9 +156,11 @@ export default function ProgressClient({
   // The shell can arrive well before the record does, especially with a few
   // hundred solves. Reuse the route skeleton so the two phases look identical.
   if (loading) return <ProgressSkeleton />;
+  if (loadError) return <p role="alert">Could not load your progress. Reload to retry.</p>;
 
   return (
     <div>
+      {notice && <p role="status">{notice}</p>}
       {/* ---- stat band ---- */}
       <div className="pg-band">
         <div className="lead">
