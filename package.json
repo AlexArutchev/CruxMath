@@ -8,6 +8,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
+    "test": "tsx tests/account-progress.test.ts",
     "seed": "tsx supabase/seed.ts"
   },
   "dependencies": {
