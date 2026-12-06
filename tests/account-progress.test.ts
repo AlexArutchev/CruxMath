@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { createClient } from "@supabase/supabase-js";
-import { accountProgress } from "./lib/supabase/account-progress";
-import { supabaseForClerk } from "./lib/supabase/client";
-import { mergeRow } from "./lib/supabase/progress-identity";
+import { accountProgress } from "../lib/supabase/account-progress";
+import { supabaseForClerk } from "../lib/supabase/client";
+import { mergeRow } from "../lib/supabase/progress-identity";
 
 process.env.NEXT_PUBLIC_SUPABASE_URL = "https://database.example";
 process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "test-key";
